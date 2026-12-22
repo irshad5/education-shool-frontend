@@ -478,7 +478,7 @@ export const FeesPage: React.FC<Props> = ({ token }) => {
                 }}
               >
                 <div>
-                  <h2 style={{ margin: 0 }}>EduManage</h2>
+                  <h2 style={{ margin: 0 }}>EduNexa</h2>
                   <small>Official Fee Payment Receipt</small>
                 </div>
                 <div style={{ textAlign: 'right' }}>

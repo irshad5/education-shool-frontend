@@ -119,11 +119,19 @@ export const ExaminationsPage: React.FC<Props> = ({ token }) => {
     }
   }
 
-  const selectedExam = exams.find((ex) => ex.id === selectedExamId);
-  const classStudents = selectedExam
-    ? students.filter((s) => s.className.toLowerCase() === selectedExam.className.toLowerCase())
-    : students;
-  const studentOptions = classStudents.length > 0 ? classStudents : students;
+  
+const selectedExam = exams.find((ex) => ex.id === selectedExamId);
+
+const classStudents = selectedExam
+  ? students.filter(
+      (s) =>
+        s.className?.trim().toLowerCase() ===
+        selectedExam.className?.trim().toLowerCase()
+    )
+  : students;
+
+const studentOptions =
+  classStudents.length > 0 ? classStudents : students;
 
   return (
     <>
