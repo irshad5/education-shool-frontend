@@ -1,4 +1,11 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+import { ApiError, toApiError } from './apiError';
+
+export { ApiError };
+
+const API_BASE =
+  import.meta.env.VITE_API_BASE ||
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '' : 'http://localhost:7777');
 
 export type LoginResponse = {
   accessToken: string;
@@ -22,6 +29,47 @@ export type Student = {
 };
 
 export type StudentInput = Omit<Student, 'id'>;
+
+export type PromoteStudentsInput = {
+  studentIds: string[];
+  targetClassName: string;
+  targetSectionName?: string;
+  academicYearLabel?: string;
+  remarks?: string;
+};
+
+export type BulkImportResult = {
+  totalRows: number;
+  importedCount: number;
+  skippedCount: number;
+  errors: string[];
+};
+
+export type LifecycleEventDto = {
+  id: string;
+  eventType: string;
+  fromClass: string | null;
+  fromSection: string | null;
+  toClass: string | null;
+  toSection: string | null;
+  academicYearLabel: string | null;
+  remarks: string | null;
+  performedBy: string | null;
+  createdAt: string;
+};
+
+export type Student360Response = {
+  id: string;
+  admissionNumber: string;
+  fullName: string;
+  className: string | null;
+  sectionName: string | null;
+  status: string;
+  totalInvoices: number;
+  paidInvoices: number;
+  attendanceRate: number;
+  history: LifecycleEventDto[];
+};
 
 export type AcademicYear = {
   id: string;
@@ -52,48 +100,167 @@ export type SchoolRegisterInput = {
   slug: string;
   contactEmail: string;
   contactPhone?: string;
+  subscriptionPlan?: string;
   adminFullName: string;
   adminEmail: string;
   adminPassword: string;
 };
 
-async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
+export type SchoolSummary = {
+  id: string;
+  name: string;
+  slug: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  subscriptionPlan?: string;
+  subscriptionStatus: string;
+  onboardingCompleted?: boolean;
+};
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
+
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const body = await res.json();
-      message = body.message || body.error || message;
-    } catch {
-      // ignore non-JSON error body
+  const signal = options.signal ?? AbortSignal.timeout(15000);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers, signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new ApiError('Request timed out. Please try again.', 408);
     }
-    throw new Error(message);
+    throw new ApiError(
+      'Network error. Please check your connection and try again.',
+      0
+    );
   }
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+
+  const contentType = res.headers.get('content-type') ?? '';
+  const isJson =
+    contentType.includes('application/json') || contentType.includes('+json');
+
+  if (!res.ok) {
+    let payload: unknown = null;
+    if (res.status !== 204) {
+      payload = isJson
+        ? await res.json().catch(() => null)
+        : await res.text().catch(() => null);
+    }
+    throw toApiError(res.status, payload);
+  }
+
+  if (res.status === 204 || res.headers.get('content-length') === '0') {
+    return undefined as T;
+  }
+
+  if (!isJson) {
+    return (await res.text()) as unknown as T;
+  }
+
+  return (await res.json()) as T;
+}
+
+async function requestFormData<T>(
+  path: string,
+  formData: FormData,
+  token: string
+): Promise<T> {
+  const signal = AbortSignal.timeout(15000);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new ApiError('Request timed out. Please try again.', 408);
+    }
+    throw new ApiError(
+      'Network error. Please check your connection and try again.',
+      0
+    );
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  const isJson =
+    contentType.includes('application/json') || contentType.includes('+json');
+
+  if (!res.ok) {
+    let payload: unknown = null;
+    if (res.status !== 204) {
+      payload = isJson
+        ? await res.json().catch(() => null)
+        : await res.text().catch(() => null);
+    }
+    throw toApiError(res.status, payload);
+  }
+
+  return (await res.json()) as T;
 }
 
 // --- Auth & School Onboarding ---
 export function login(email: string, password: string): Promise<LoginResponse> {
   return request<LoginResponse>('/api/v1/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
   });
 }
 
-export function registerSchool(input: SchoolRegisterInput): Promise<LoginResponse> {
-  return request<LoginResponse>('/api/v1/auth/register-school', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
+export function registerSchool(
+  input: SchoolRegisterInput,
+  token?: string
+): Promise<LoginResponse> {
+  return request<LoginResponse>(
+    '/api/v1/auth/register-school',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...input,
+        schoolName: input.schoolName.trim(),
+        slug: input.slug.trim().toLowerCase(),
+        contactEmail: input.contactEmail.trim().toLowerCase(),
+        contactPhone: input.contactPhone?.trim() || undefined,
+        adminFullName: input.adminFullName.trim(),
+        adminEmail: input.adminEmail.trim().toLowerCase(),
+      }),
+    },
+    token
+  );
+}
+
+// --- Super Admin: Schools & Access Control ---
+export function getSchools(token: string): Promise<SchoolSummary[]> {
+  return request<SchoolSummary[]>('/api/v1/schools', {}, token);
+}
+
+export function updateSchoolAccess(
+  token: string,
+  schoolId: string,
+  enabled: boolean
+): Promise<SchoolSummary> {
+  const params = new URLSearchParams({ enabled: String(enabled) });
+  return request<SchoolSummary>(
+    `/api/v1/schools/${encodeURIComponent(schoolId)}/access?${params.toString()}`,
+    { method: 'PATCH' },
+    token
+  );
 }
 
 // --- Students ---
@@ -102,23 +269,73 @@ export function getStudents(token: string): Promise<Student[]> {
 }
 
 export function createStudent(token: string, input: StudentInput): Promise<Student> {
-  return request<Student>('/api/v1/students', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<Student>(
+    '/api/v1/students',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function updateStudent(token: string, id: string, input: StudentInput): Promise<Student> {
-  return request<Student>(`/api/v1/students/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(input),
-  }, token);
+  return request<Student>(
+    `/api/v1/students/${id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function deactivateStudent(token: string, id: string): Promise<void> {
-  return request<void>(`/api/v1/students/${id}`, {
-    method: 'DELETE',
-  }, token);
+  return request<void>(
+    `/api/v1/students/${id}`,
+    {
+      method: 'DELETE',
+    },
+    token
+  );
+}
+
+export function promoteStudents(
+  token: string,
+  input: PromoteStudentsInput
+): Promise<{ promotedCount: number }> {
+  return request<{ promotedCount: number }>(
+    '/api/v1/students/promote',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
+}
+
+export function importStudentsCsv(
+  token: string,
+  file: File
+): Promise<BulkImportResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return requestFormData<BulkImportResult>(
+    '/api/v1/students/import-csv',
+    formData,
+    token
+  );
+}
+
+export function getStudent360(
+  token: string,
+  id: string
+): Promise<Student360Response> {
+  return request<Student360Response>(
+    `/api/v1/students/${encodeURIComponent(id)}/360`,
+    {},
+    token
+  );
 }
 
 // --- Academic Structure ---
@@ -130,17 +347,25 @@ export function createAcademicYear(
   token: string,
   input: { name: string; startDate: string; endDate: string; setAsCurrent: boolean }
 ): Promise<AcademicYear> {
-  return request<AcademicYear>('/api/v1/academic/years', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<AcademicYear>(
+    '/api/v1/academic/years',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function setCurrentAcademicYear(token: string, yearId: string): Promise<void> {
-  return request<void>(`/api/v1/academic/years/${yearId}/set-current`, {
-    method: 'PATCH',
-    body: JSON.stringify({}),
-  }, token);
+  return request<void>(
+    `/api/v1/academic/years/${yearId}/set-current`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({}),
+    },
+    token
+  );
 }
 
 export function getClasses(token: string, academicYearId: string): Promise<SchoolClass[]> {
@@ -152,10 +377,14 @@ export function createClass(
   token: string,
   input: { academicYearId: string; name: string; code: string | null; sortOrder: number }
 ): Promise<SchoolClass> {
-  return request<SchoolClass>('/api/v1/academic/classes', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<SchoolClass>(
+    '/api/v1/academic/classes',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function getSections(token: string, classId: string): Promise<ClassSection[]> {
@@ -167,10 +396,14 @@ export function createSection(
   token: string,
   input: { classId: string; name: string; roomNumber: string | null; capacity: number }
 ): Promise<ClassSection> {
-  return request<ClassSection>('/api/v1/academic/sections', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<ClassSection>(
+    '/api/v1/academic/sections',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 // --- Admissions ---
@@ -212,24 +445,36 @@ export function getAdmissions(token: string): Promise<Admission[]> {
 }
 
 export function createAdmission(token: string, input: AdmissionInput): Promise<Admission> {
-  return request<Admission>('/api/v1/admissions', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<Admission>(
+    '/api/v1/admissions',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function enrollAdmission(token: string, id: string, admissionNumber?: string): Promise<Student> {
-  return request<Student>(`/api/v1/admissions/${id}/enroll`, {
-    method: 'POST',
-    body: JSON.stringify(admissionNumber ? { admissionNumber } : {}),
-  }, token);
+  return request<Student>(
+    `/api/v1/admissions/${id}/enroll`,
+    {
+      method: 'POST',
+      body: JSON.stringify(admissionNumber ? { admissionNumber } : {}),
+    },
+    token
+  );
 }
 
 export function rejectAdmission(token: string, id: string, notes?: string): Promise<Admission> {
-  return request<Admission>(`/api/v1/admissions/${id}/reject`, {
-    method: 'POST',
-    body: JSON.stringify(notes ? { notes } : {}),
-  }, token);
+  return request<Admission>(
+    `/api/v1/admissions/${id}/reject`,
+    {
+      method: 'POST',
+      body: JSON.stringify(notes ? { notes } : {}),
+    },
+    token
+  );
 }
 
 // --- Fees & Receipts ---
@@ -293,10 +538,14 @@ export function getFeeInvoices(token: string): Promise<FeeInvoice[]> {
 }
 
 export function createFeeInvoice(token: string, input: CreateFeeInvoiceInput): Promise<FeeInvoice> {
-  return request<FeeInvoice>('/api/v1/fees', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<FeeInvoice>(
+    '/api/v1/fees',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function recordFeePayment(
@@ -304,10 +553,14 @@ export function recordFeePayment(
   id: string,
   input: RecordPaymentInput
 ): Promise<FeeReceiptResponse> {
-  return request<FeeReceiptResponse>(`/api/v1/fees/${id}/pay`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<FeeReceiptResponse>(
+    `/api/v1/fees/${id}/pay`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function getFeeReceipts(token: string, id: string): Promise<FeeReceiptResponse[]> {
@@ -338,10 +591,14 @@ export function saveBulkAttendance(
   date: string,
   records: { studentId: string; status: AttendanceStatus; remarks?: string }[]
 ): Promise<AttendanceEntry[]> {
-  return request<AttendanceEntry[]>('/api/v1/attendance/bulk', {
-    method: 'POST',
-    body: JSON.stringify({ date, records }),
-  }, token);
+  return request<AttendanceEntry[]>(
+    '/api/v1/attendance/bulk',
+    {
+      method: 'POST',
+      body: JSON.stringify({ date, records }),
+    },
+    token
+  );
 }
 
 // --- Examinations ---
@@ -390,10 +647,14 @@ export function getExams(token: string): Promise<Exam[]> {
 }
 
 export function createExam(token: string, input: CreateExamInput): Promise<Exam> {
-  return request<Exam>('/api/v1/exams', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<Exam>(
+    '/api/v1/exams',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function getExamResults(token: string, examId: string): Promise<ExamResult[]> {
@@ -405,10 +666,14 @@ export function recordExamResult(
   examId: string,
   input: RecordExamResultInput
 ): Promise<ExamResult> {
-  return request<ExamResult>(`/api/v1/exams/${examId}/results`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<ExamResult>(
+    `/api/v1/exams/${examId}/results`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 // --- Transport ---
@@ -453,10 +718,14 @@ export function createTransportRoute(
   token: string,
   input: CreateTransportRouteInput
 ): Promise<TransportRoute> {
-  return request<TransportRoute>('/api/v1/transport/routes', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<TransportRoute>(
+    '/api/v1/transport/routes',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function getTransportAssignments(
@@ -471,12 +740,102 @@ export function assignStudentTransport(
   token: string,
   input: { routeId: string; studentId: string; pickupStop: string }
 ): Promise<TransportAssignment> {
-  return request<TransportAssignment>('/api/v1/transport/assignments', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  }, token);
+  return request<TransportAssignment>(
+    '/api/v1/transport/assignments',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+    token
+  );
 }
 
 export function removeTransportAssignment(token: string, id: string): Promise<void> {
   return request<void>(`/api/v1/transport/assignments/${id}`, { method: 'DELETE' }, token);
 }
+export function getStudentIdCard(
+  token: string,
+  id: string
+): Promise<StudentIdCardResponse> {
+  return request<StudentIdCardResponse>(
+    `/api/v1/students/${encodeURIComponent(id)}/id-card`,
+    {},
+    token
+  );
+}
+
+export async function downloadStudentIdCardSvg(
+  token: string,
+  id: string,
+  admissionNumber: string
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/v1/students/${encodeURIComponent(id)}/id-card.svg`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+
+  if (!res.ok) {
+    const contentType = res.headers.get('content-type') ?? '';
+    const isJson =
+      contentType.includes('application/json') || contentType.includes('+json');
+    const payload =
+      res.status !== 204
+        ? isJson
+          ? await res.json().catch(() => null)
+          : await res.text().catch(() => null)
+        : null;
+    throw toApiError(res.status, payload);
+  }
+
+  const svgText = await res.text();
+  const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `id-card-${admissionNumber}.svg`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// added photo
+export function uploadStudentPhoto(token: string, id: string, file: File): Promise<void> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return requestFormData<void>(
+    `/api/v1/students/${encodeURIComponent(id)}/photo`,
+    formData,
+    token
+  );
+}
+
+export async function fetchStudentPhotoObjectUrl(token: string, id: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/v1/students/${encodeURIComponent(id)}/photo`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw toApiError(res.status, await res.text().catch(() => null));
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export type StudentIdCardResponse = {
+  studentId: string;
+  tenantId: string;
+  schoolName: string;
+  admissionNumber: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  guardianName?: string | null;
+  guardianPhone?: string | null;
+  address?: string | null;
+  status: string;
+  verificationCode: string;
+  issuedAt: string;
+  hasPhoto?: boolean;
+};

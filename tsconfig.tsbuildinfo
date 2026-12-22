@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/vite-env.d.ts","./src/pages/academicstructurepage.tsx","./src/pages/admissionspage.tsx","./src/pages/attendancepage.tsx","./src/pages/examinationspage.tsx","./src/pages/feespage.tsx","./src/pages/schoolregisterpage.tsx","./src/pages/transportpage.tsx"],"version":"5.9.3"}
