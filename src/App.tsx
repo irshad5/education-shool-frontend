@@ -29,6 +29,9 @@ import { FeesPage } from './pages/FeesPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { ExaminationsPage } from './pages/ExaminationsPage';
 import { TransportPage } from './pages/TransportPage';
+import { CertificatesPage } from './pages/CertificatesPage';
+import { TeachersPage } from './pages/TeachersPage';
+import { ParentsPage } from './pages/ParentsPage';
 
 type Session = {
   token: string;
@@ -41,22 +44,28 @@ type Page =
   | 'schools'
   | 'onboard-school'
   | 'students'
+  | 'teachers'
+  | 'parents'
   | 'academic'
   | 'admissions'
   | 'fees'
   | 'attendance'
   | 'exams'
+  | 'certificates'
   | 'transport';
 
 const PAGE_TITLES: Record<Page, string> = {
   schools: 'Schools',
   'onboard-school': 'Onboard School',
   students: 'Students',
+  teachers: 'Teachers',
+  parents: 'Parents',
   academic: 'Classes & Sections',
   admissions: 'Admissions',
   fees: 'Fees',
   attendance: 'Attendance',
   exams: 'Examinations',
+  certificates: 'Certificates',
   transport: 'Transport',
 };
 
@@ -385,15 +394,15 @@ export default function App() {
   }
 
   async function loadIdCardWithPhoto(token: string, studentId: string) {
-  const data = await getStudentIdCard(token, studentId);
-  setIdCard(data);
-  try {
-    const objectUrl = await fetchStudentPhotoObjectUrl(token, studentId);
-    replacePhotoUrl(objectUrl);
-  } catch {
-    replacePhotoUrl(null);
+    const data = await getStudentIdCard(token, studentId);
+    setIdCard(data);
+    try {
+      const objectUrl = await fetchStudentPhotoObjectUrl(token, studentId);
+      replacePhotoUrl(objectUrl);
+    } catch {
+      replacePhotoUrl(null);
+    }
   }
-}
 
   async function openIdCard(student: Student) {
     if (!session) return;
@@ -538,6 +547,20 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={`nav-item ${activePage === 'teachers' ? 'active' : ''}`}
+                onClick={() => setActivePage('teachers')}
+              >
+                👩‍🏫 <span>Teachers</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-item ${activePage === 'parents' ? 'active' : ''}`}
+                onClick={() => setActivePage('parents')}
+              >
+                👪 <span>Parents</span>
+              </button>
+              <button
+                type="button"
                 className={`nav-item ${activePage === 'academic' ? 'active' : ''}`}
                 onClick={() => setActivePage('academic')}
               >
@@ -570,6 +593,13 @@ export default function App() {
                 onClick={() => setActivePage('exams')}
               >
                 ☆ <span>Examinations</span>
+              </button>
+              <button
+                type="button"
+                className={`nav-item ${activePage === 'certificates' ? 'active' : ''}`}
+                onClick={() => setActivePage('certificates')}
+              >
+                🏅 <span>Certificates</span>
               </button>
               <button
                 type="button"
@@ -727,6 +757,11 @@ export default function App() {
               </section>
             </>
           )
+        ) : activePage === 'teachers' ? (
+          <TeachersPage token={session.token} />
+        ) : activePage === 'parents' ? (
+          <ParentsPage token={session.token} students={students} />
+
         ) : activePage === 'academic' ? (
           <AcademicStructurePage token={session.token} />
         ) : activePage === 'admissions' ? (
@@ -737,6 +772,12 @@ export default function App() {
           <AttendancePage token={session.token} />
         ) : activePage === 'exams' ? (
           <ExaminationsPage token={session.token} />
+        ) : activePage === 'certificates' ? (
+          <CertificatesPage
+            token={session.token}
+            schoolName={session.schoolName || 'DEMO SCHOOL'}
+            students={students}
+          />
         ) : activePage === 'transport' ? (
           <TransportPage token={session.token} />
         ) : (
@@ -1317,7 +1358,7 @@ export default function App() {
               >
                 Download SVG
               </button>
-              
+
               <button type="button" className="primary" onClick={closeIdCardModal}>
                 Close
               </button>
