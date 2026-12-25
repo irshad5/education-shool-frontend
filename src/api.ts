@@ -753,6 +753,27 @@ export function assignStudentTransport(
 export function removeTransportAssignment(token: string, id: string): Promise<void> {
   return request<void>(`/api/v1/transport/assignments/${id}`, { method: 'DELETE' }, token);
 }
+
+// --- Student ID Cards & Photo ---
+export type StudentIdCardResponse = {
+  studentId: string;
+  tenantId: string;
+  schoolName: string;
+  admissionNumber: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  className?: string | null;
+  sectionName?: string | null;
+  guardianName?: string | null;
+  guardianPhone?: string | null;
+  address?: string | null;
+  status: string;
+  verificationCode: string;
+  issuedAt: string;
+  hasPhoto?: boolean;
+};
+
 export function getStudentIdCard(
   token: string,
   id: string
@@ -799,7 +820,6 @@ export async function downloadStudentIdCardSvg(
   URL.revokeObjectURL(url);
 }
 
-// added photo
 export function uploadStudentPhoto(token: string, id: string, file: File): Promise<void> {
   const formData = new FormData();
   formData.append('file', file);
@@ -821,21 +841,199 @@ export async function fetchStudentPhotoObjectUrl(token: string, id: string): Pro
   return URL.createObjectURL(blob);
 }
 
-export type StudentIdCardResponse = {
-  studentId: string;
+// --- Certificates ---
+export type CertificateType =
+  | 'EXAM_COMPLETION'
+  | 'FEE_CLEARANCE'
+  | 'TRANSFER_TC'
+  | 'BONAFIDE';
+
+export type CertificateVerificationResponse = {
+  certificateNumber: string;
+  certificateType: CertificateType;
+  studentName: string;
+  admissionNumber: string;
+  academicYear: string;
+  issuedAt: string;
+  revokedAt?: string | null;
+  valid: boolean;
+};
+
+export type CertificateResponse = {
+  id: string;
   tenantId: string;
   schoolName: string;
+  schoolSlug?: string | null;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+  className: string;
+  guardianName: string;
+  certificateType: CertificateType;
+  certificateNumber: string;
+  verificationCode: string;
+  academicYear?: string | null;
+  title: string;
+  purpose?: string | null;
+  remarks?: string | null;
+  courseOrExamTitle?: string | null;
+  gradeOrPercentage?: string | null;
+  resultStatus?: string | null;
+  feeSnapshotPending?: number | null;
+  issuedAt: string;
+  issuedBy?: string | null;
+  revoked: boolean;
+};
+
+export type IssueExamCompletionRequest = {
+  studentId: string;
+  academicYear?: string;
+  courseOrExamTitle?: string;
+  gradeOrPercentage?: string;
+  resultStatus?: string;
+  purpose?: string;
+  remarks?: string;
+};
+
+export type IssueFeeClearanceRequest = {
+  studentId: string;
+  academicYear?: string;
+  purpose?: string;
+  remarks?: string;
+  forceOverride?: boolean;
+};
+
+export type IssueTransferTcRequest = {
+  studentId: string;
+  academicYear: string;
+  forceOverride: boolean;
+  reasonForLeaving?: string;
+  conduct?: string;
+  lastAttendanceDate?: string;
+  promotedToClass?: string;
+  remarks?: string;
+};
+
+export type IssueBonafideRequest = {
+  studentId: string;
+  academicYear: string;
+  purpose?: string;
+  remarks?: string;
+};
+
+export const certificateApi = {
+  list: (token: string, studentId?: string) =>
+    request<CertificateResponse[]>(
+      `/api/v1/certificates${studentId ? `?studentId=${encodeURIComponent(studentId)}` : ''}`,
+      { method: 'GET' },
+      token
+    ),
+  issueExamCompletion: (token: string, body: IssueExamCompletionRequest) =>
+    request<CertificateResponse>(
+      '/api/v1/certificates/exam-completion',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+  issueFeeClearance: (token: string, body: IssueFeeClearanceRequest) =>
+    request<CertificateResponse>(
+      '/api/v1/certificates/fee-clearance',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+  issueTransferTc: (token: string, body: IssueTransferTcRequest) =>
+    request<CertificateResponse>(
+      '/api/v1/certificates/transfer-tc',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+  issueBonafide: (token: string, body: IssueBonafideRequest) =>
+    request<CertificateResponse>(
+      '/api/v1/certificates/bonafide',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+  revoke: (token: string, id: string, reason?: string) =>
+    request<CertificateResponse>(
+      `/api/v1/certificates/${id}/revoke${reason ? `?reason=${encodeURIComponent(reason)}` : ''}`,
+      { method: 'POST' },
+      token
+    ),
+  verifyCode: (code: string) =>
+    request<CertificateVerificationResponse>(
+      `/api/v1/certificates/verify/${encodeURIComponent(code.trim())}`,
+      { method: 'GET' }
+    ),
+};
+
+// --- Teachers ---
+export type Teacher = {
+  id: string;
+  employeeCode: string;
+  firstName: string;
+  lastName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  qualification?: string | null;
+  subjects?: string | null;
+  assignedClass?: string | null;
+  status: string;
+};
+
+export type TeacherInput = Omit<Teacher, 'id' | 'status'>;
+
+export const teacherApi = {
+  list: (token: string) => request<Teacher[]>('/api/v1/teachers', { method: 'GET' }, token),
+  create: (token: string, body: TeacherInput) =>
+    request<Teacher>('/api/v1/teachers', { method: 'POST', body: JSON.stringify(body) }, token),
+  update: (token: string, id: string, body: TeacherInput) =>
+    request<Teacher>(`/api/v1/teachers/${id}`, { method: 'PUT', body: JSON.stringify(body) }, token),
+  deactivate: (token: string, id: string) =>
+    request<void>(`/api/v1/teachers/${id}`, { method: 'DELETE' }, token),
+};
+
+// --- Parents & Linking ---
+export type LinkedStudent = {
+  id: string;
   admissionNumber: string;
   fullName: string;
-  dateOfBirth?: string | null;
-  gender?: string | null;
   className?: string | null;
   sectionName?: string | null;
-  guardianName?: string | null;
-  guardianPhone?: string | null;
+};
+
+export type Parent = {
+  id: string;
+  fullName: string;
+  relationship: string;
+  email?: string | null;
+  phone: string;
+  occupation?: string | null;
   address?: string | null;
   status: string;
-  verificationCode: string;
-  issuedAt: string;
-  hasPhoto?: boolean;
+};
+
+export type ParentInput = Omit<Parent, 'id' | 'status'>;
+
+export const parentApi = {
+  list: (token: string) =>
+    request<Parent[]>('/api/v1/parents', { method: 'GET' }, token),
+  create: (token: string, body: ParentInput) =>
+    request<Parent>('/api/v1/parents', { method: 'POST', body: JSON.stringify(body) }, token),
+  update: (token: string, id: string, body: ParentInput) =>
+    request<Parent>(`/api/v1/parents/${id}`, { method: 'PUT', body: JSON.stringify(body) }, token),
+  deactivate: (token: string, id: string) =>
+    request<void>(`/api/v1/parents/${id}`, { method: 'DELETE' }, token),
+  listStudents: (token: string, parentId: string) =>
+    request<LinkedStudent[]>(`/api/v1/parents/${parentId}/students`, { method: 'GET' }, token),
+  linkStudent: (token: string, parentId: string, studentId: string) =>
+    request<void>(
+      `/api/v1/parents/${parentId}/students`,
+      { method: 'POST', body: JSON.stringify({ studentId }) },
+      token
+    ),
+  unlinkStudent: (token: string, parentId: string, studentId: string) =>
+    request<void>(
+      `/api/v1/parents/${parentId}/students/${studentId}`,
+      { method: 'DELETE' },
+      token
+    ),
 };
