@@ -9,7 +9,7 @@ const RAW_API_BASE =
   (import.meta.env.PROD ? '' : 'http://localhost:7777');
 
 const API_BASE = RAW_API_BASE.replace(/\/+$/, '');
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 60000; // or 90000 for Render free-tier cold starts
 
 function enc(value: string): string {
   return encodeURIComponent(value);
